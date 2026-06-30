@@ -20,7 +20,7 @@
 ## Summary
 
 Add a Vim-style sentence text object to evil-helix so the operator-pending
-commands work with sentences: `dis`/`das`, `cis`/`cas`, `vis`/`vas`, `yis`/`yas`
+commands work with sentences: `dis`/`das`, `cis`/`cas`, `yis`/`yas`
 (and counted forms such as `d2as`). Upstream Helix has no sentence text object
 ([helix-editor/helix#6741](https://github.com/helix-editor/helix/issues/6741)),
 and the evil fork already left stubs for it. This fills those stubs.
@@ -31,9 +31,13 @@ and the evil fork already left stubs for it. This fills those stubs.
   `helix-term/src/commands/evil.rs`. No changes to `helix-core`, so the feature
   does not increase upstream rebase-conflict surface, consistent with the fork's
   isolation philosophy.
-- Not in scope: native Helix `mi s` / `ma s` (would require a `helix-core`
-  `textobject_sentence` and a `select_textobject` arm); sentence *motions*
-  (`)` / `(`). Those can be separate follow-ups.
+- Not in scope: native Helix `mi s` / `ma s` (would require a
+  `select_textobject` arm); **visual-mode `vis` / `vas`**; sentence *motions*
+  (`)` / `(`). Those can be separate follow-ups. Visual-mode `i`/`a` route
+  through Helix's native `select_textobject`, not the evil operator-pending
+  callback, so `vis`/`vas` cannot be delivered without adding an `'s'` arm there
+  (which would also yield native `mi s`/`ma s`) or rebinding `i`/`a` in evil
+  select mode. Both fall outside the isolated, evil.rs-only scope chosen here.
 
 ## Definition of a sentence (faithful Vim)
 
@@ -130,7 +134,7 @@ object char and routes it through `TextObject::try_from`, so `dis` works once
   `helix-core/src/textobject.rs`) for `sentence_textobject`: each edge case
   above, both `is` and `as`, and counts. Pure function, so tests need no editor.
 - **Behavioral (tmux)**: drive the installed binary on a prose buffer and assert
-  the resulting selection/edit for `dis`, `das`, `cis`, `vis`, counted forms,
+  the resulting selection/edit for `dis`, `das`, `cis`, `yas`, counted forms,
   and across blank lines — the same harness used for the cursor fixes.
 
 ## Out of scope / future

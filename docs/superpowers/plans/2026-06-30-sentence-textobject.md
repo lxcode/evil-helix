@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add a Vim-style sentence text object to evil-helix so `dis`/`das`/`cis`/`cas`/`vis`/`vas`/`yis`/`yas` (and counted forms) operate on sentences.
+**Goal:** Add a Vim-style sentence text object to evil-helix so `dis`/`das`/`cis`/`cas`/`yis`/`yas` (and counted forms) operate on sentences. Visual-mode `vis`/`vas` are out of scope (they route through Helix's native `select_textobject`, not the evil operator-pending callback).
 
 **Architecture:** A pure char-index scanner (`sentence_textobject`) plus a thin dispatcher (`get_sentence_selection`), both in `helix-term/src/commands/evil.rs`, mirroring the existing `get_paragraph_selection`. No `helix-core` changes. Wiring fills the three existing `Sentence` stubs.
 
@@ -373,7 +373,7 @@ Drive the built binary `target/release/hx` at a normal width with `soft-wrap.ena
 - Cursor at `1:1`, `dis` deletes `One two.` leaving ` Three four.`.
 - Cursor in "Another here." then `cis` enters insert with that sentence removed.
 - Cursor at start of line 3, `d2as` deletes `A short one. Another here. `.
-- `vis` selects the sentence (check selection via a following `d`).
+- `yas` yanks the sentence plus its trailing space (paste with `p` to confirm).
 
 Record observed before/after for each in the commit message body or task notes.
 
@@ -384,7 +384,7 @@ cd /Users/det/git/evil-helix-wt-sentence
 cargo fmt -p helix-term
 cargo clippy --release -p helix-term 2>&1 | grep -n "commands/evil.rs" || echo "no clippy warnings in evil.rs"
 git add helix-term/src/commands/evil.rs
-git commit -m "feat(evil): wire sentence text object (dis/das/cis/cas/vis/vas/yis/yas)"
+git commit -m "feat(evil): wire sentence text object (dis/das/cis/cas/yis/yas)"
 ```
 
 ---
