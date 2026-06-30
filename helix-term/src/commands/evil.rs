@@ -72,7 +72,7 @@ enum TextObject {
     // :h object-select
     Paragraph,
     Word,
-    // TODO: Sentence,
+    Sentence,
     SquareBrackets,
     RoundBrackets,
     CurlyBrackets,
@@ -92,7 +92,7 @@ impl TryFrom<char> for TextObject {
         match value {
             'p' => Ok(Self::Paragraph),
             'w' => Ok(Self::Word),
-            // TODO: 's' => Ok(Self::Sentence),
+            's' => Ok(Self::Sentence),
             '[' | ']' => Ok(Self::SquareBrackets),
             '(' | ')' => Ok(Self::RoundBrackets),
             '{' | '}' => Ok(Self::CurlyBrackets),
@@ -270,7 +270,7 @@ impl EvilCommands {
                         TextObject::RoundBrackets => Self::get_surrounding_char_selection(cx, '('),
                         TextObject::CurlyBrackets => Self::get_surrounding_char_selection(cx, '{'),
                         TextObject::AngleBrackets => Self::get_surrounding_char_selection(cx, '<'),
-                        // TODO: TextObject::Sentence => todo!(),
+                        TextObject::Sentence => Self::get_sentence_selection(cx),
                         TextObject::SingleQuotes => Self::get_surrounding_char_selection(cx, '\''),
                         TextObject::DoubleQuotes => Self::get_surrounding_char_selection(cx, '"'),
                         TextObject::Backticks => Self::get_surrounding_char_selection(cx, '`'),
@@ -600,6 +600,35 @@ impl EvilCommands {
             // TODO: textobject_paragraph() selects the last newline,
             // which causes a different behavior compared to vim
         }));
+    }
+
+    fn get_sentence_selection(cx: &mut Context) -> Option<Selection> {
+        let (view, doc) = current!(cx.editor);
+        let text = doc.text().slice(..);
+
+        let around = match Self::context().modifier.as_ref() {
+            Some(m) if m == &Modifier::Inside => false,
+            Some(m) if m == &Modifier::Around => true,
+            Some(m) => {
+                log::error!(
+                    "Got an evil text object with an unexpected evil modifier: {:?}",
+                    m
+                );
+                return None;
+            }
+            None => {
+                log::error!("Got an evil text object but no evil modifier");
+                return None;
+            }
+        };
+
+        let count = Self::context().count.unwrap_or(1);
+
+        Some(
+            doc.selection(view.id)
+                .clone()
+                .transform(|range| sentence_textobject(text, range, around, count)),
+        )
     }
 
     fn get_treesitter_object_selection(cx: &mut Context, object: &str) -> Option<Selection> {
@@ -1015,7 +1044,6 @@ fn paragraph_start(slice: RopeSlice, pos: usize) -> usize {
 }
 
 /// Compute the sentence text object for one cursor.
-#[allow(dead_code)]
 fn sentence_textobject(slice: RopeSlice, range: Range, around: bool, count: usize) -> Range {
     let len = slice.len_chars();
     if len == 0 {
