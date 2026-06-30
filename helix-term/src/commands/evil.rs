@@ -72,7 +72,7 @@ enum TextObject {
     // :h object-select
     Paragraph,
     Word,
-    // TODO: Sentence,
+    Sentence,
     SquareBrackets,
     RoundBrackets,
     CurlyBrackets,
@@ -92,7 +92,7 @@ impl TryFrom<char> for TextObject {
         match value {
             'p' => Ok(Self::Paragraph),
             'w' => Ok(Self::Word),
-            // TODO: 's' => Ok(Self::Sentence),
+            's' => Ok(Self::Sentence),
             '[' | ']' => Ok(Self::SquareBrackets),
             '(' | ')' => Ok(Self::RoundBrackets),
             '{' | '}' => Ok(Self::CurlyBrackets),
@@ -269,7 +269,7 @@ impl EvilCommands {
                         TextObject::RoundBrackets => Self::get_surrounding_char_selection(cx, '('),
                         TextObject::CurlyBrackets => Self::get_surrounding_char_selection(cx, '{'),
                         TextObject::AngleBrackets => Self::get_surrounding_char_selection(cx, '<'),
-                        // TODO: TextObject::Sentence => todo!(),
+                        TextObject::Sentence => Self::get_sentence_selection(cx),
                         TextObject::SingleQuotes => Self::get_surrounding_char_selection(cx, '\''),
                         TextObject::DoubleQuotes => Self::get_surrounding_char_selection(cx, '"'),
                         TextObject::Backticks => Self::get_surrounding_char_selection(cx, '`'),
@@ -641,6 +641,35 @@ impl EvilCommands {
             // TODO: textobject_paragraph() selects the last newline,
             // which causes a different behavior compared to vim
         }));
+    }
+
+    fn get_sentence_selection(cx: &mut Context) -> Option<Selection> {
+        let (view, doc) = current!(cx.editor);
+        let text = doc.text().slice(..);
+
+        let around = match Self::context().modifier.as_ref() {
+            Some(m) if m == &Modifier::Inside => false,
+            Some(m) if m == &Modifier::Around => true,
+            Some(m) => {
+                log::error!(
+                    "Got an evil text object with an unexpected evil modifier: {:?}",
+                    m
+                );
+                return None;
+            }
+            None => {
+                log::error!("Got an evil text object but no evil modifier");
+                return None;
+            }
+        };
+
+        let count = Self::context().count.unwrap_or(1);
+
+        Some(
+            doc.selection(view.id)
+                .clone()
+                .transform(|range| sentence_textobject(text, range, around, count)),
+        )
     }
 
     fn get_treesitter_object_selection(cx: &mut Context, object: &str) -> Option<Selection> {
@@ -1061,6 +1090,146 @@ impl EvilCommands {
     }
 }
 
+fn is_sentence_terminator(c: char) -> bool {
+    matches!(c, '.' | '!' | '?')
+}
+
+fn is_sentence_closer(c: char) -> bool {
+    matches!(c, ')' | ']' | '"' | '\'')
+}
+
+fn is_horizontal_space(c: char) -> bool {
+    c == ' ' || c == '\t'
+}
+
+/// True if the line containing char index `pos` is blank (only a line ending).
+fn is_blank_line(slice: RopeSlice, pos: usize) -> bool {
+    let line = slice.char_to_line(pos);
+    slice.line(line).chars().all(|c| c == '\n' || c == '\r')
+}
+
+/// Char index one past the content of the sentence beginning at/after `from`.
+/// Ends after a terminator-run plus closers that is followed by whitespace,
+/// EOL, or EOF; or just before a blank-line paragraph boundary; or at EOF.
+fn forward_sentence_end(slice: RopeSlice, from: usize) -> usize {
+    let len = slice.len_chars();
+    let mut i = from;
+    while i < len {
+        let c = slice.char(i);
+        if is_sentence_terminator(c) {
+            let mut end = i + 1;
+            while end < len && is_sentence_terminator(slice.char(end)) {
+                end += 1;
+            }
+            while end < len && is_sentence_closer(slice.char(end)) {
+                end += 1;
+            }
+            let boundary = end >= len
+                || is_horizontal_space(slice.char(end))
+                || matches!(slice.char(end), '\n' | '\r');
+            if boundary {
+                return end;
+            }
+            i = end;
+            continue;
+        }
+        if c == '\n' && i + 1 < len && is_blank_line(slice, i + 1) {
+            return i;
+        }
+        i += 1;
+    }
+    len
+}
+
+/// Char index of the first non-whitespace at/after `from`, advancing over
+/// spaces, tabs, and newlines but stopping at a blank-line paragraph boundary
+/// (it does not consume the newline that begins a blank line).
+fn skip_inter_sentence_space(slice: RopeSlice, from: usize) -> usize {
+    let len = slice.len_chars();
+    let mut i = from;
+    while i < len {
+        match slice.char(i) {
+            ' ' | '\t' => i += 1,
+            '\n' | '\r' => {
+                if i + 1 < len && is_blank_line(slice, i + 1) {
+                    break;
+                }
+                i += 1;
+            }
+            _ => break,
+        }
+    }
+    i
+}
+
+/// Start of the paragraph containing `pos`: just after the previous blank line, or BOF.
+fn paragraph_start(slice: RopeSlice, pos: usize) -> usize {
+    let mut line = slice.char_to_line(pos);
+    while line > 0 {
+        let prev = line - 1;
+        if slice.line(prev).chars().all(|c| c == '\n' || c == '\r') {
+            return slice.line_to_char(line);
+        }
+        line = prev;
+    }
+    0
+}
+
+/// Compute the sentence text object for one cursor.
+fn sentence_textobject(slice: RopeSlice, range: Range, around: bool, count: usize) -> Range {
+    let len = slice.len_chars();
+    if len == 0 {
+        return range;
+    }
+    let pos = range.cursor(slice).min(len.saturating_sub(1));
+
+    // Find the sentence (start, end) containing `pos` by walking from paragraph start.
+    let mut start = paragraph_start(slice, pos);
+    let mut end = forward_sentence_end(slice, start);
+    loop {
+        let next = skip_inter_sentence_space(slice, end);
+        if pos < next || next >= len || next == end {
+            break;
+        }
+        // Don't cross a blank line into the next paragraph.
+        if is_blank_line(slice, next.min(len.saturating_sub(1))) {
+            break;
+        }
+        start = next;
+        end = forward_sentence_end(slice, start);
+    }
+
+    // Counts: extend the end across (count - 1) further sentences.
+    for _ in 1..count {
+        let next = skip_inter_sentence_space(slice, end);
+        if next >= len || next == end || is_blank_line(slice, next.min(len.saturating_sub(1))) {
+            break;
+        }
+        end = forward_sentence_end(slice, next);
+    }
+
+    if !around {
+        return Range::new(start, end);
+    }
+
+    // Around: trailing horizontal/newline space up to the next sentence; else leading space.
+    let trailing = skip_inter_sentence_space(slice, end);
+    if trailing > end && !is_blank_line(slice, trailing.min(len.saturating_sub(1))) {
+        Range::new(start, trailing)
+    } else {
+        let mut s = start;
+        while s > 0 {
+            let c = slice.char(s - 1);
+            if is_horizontal_space(c) {
+                s -= 1;
+            } else {
+                break;
+            }
+        }
+        Range::new(s, end)
+    }
+}
+
 fn move_one_char(slice: RopeSlice, range: Range, direction: Direction) -> Range {
     move_horizontally(
         slice,
@@ -1171,4 +1340,96 @@ pub fn evil_movement_paragraph_forward(
         range.put_cursor(slice, head, true).anchor
     };
     Range::new(anchor, head)
+}
+
+#[cfg(test)]
+mod sentence_tests {
+    use super::sentence_textobject;
+    use helix_core::{Range, Rope};
+
+    fn run(text: &str, cursor: usize, around: bool, count: usize) -> (usize, usize) {
+        let rope = Rope::from(text);
+        let slice = rope.slice(..);
+        let r = sentence_textobject(slice, Range::point(cursor), around, count);
+        (r.from(), r.to())
+    }
+
+    #[test]
+    fn inner_basic_first_sentence() {
+        // "One two. Three four."  cursor in first sentence
+        assert_eq!(run("One two. Three four.", 0, false, 1), (0, 8));
+    }
+
+    #[test]
+    fn around_adds_trailing_space() {
+        assert_eq!(run("One two. Three four.", 0, true, 1), (0, 9));
+    }
+
+    #[test]
+    fn inner_second_sentence() {
+        assert_eq!(run("One two. Three four.", 9, false, 1), (9, 20));
+    }
+
+    #[test]
+    fn around_last_sentence_takes_leading_space() {
+        // No trailing whitespace at EOF -> include the leading space at index 8.
+        assert_eq!(run("One two. Three four.", 9, true, 1), (8, 20));
+    }
+
+    #[test]
+    fn trailing_closer_is_part_of_sentence() {
+        // "(See it.) Go."  -> ".)" ends the sentence at index 9
+        assert_eq!(run("(See it.) Go.", 1, false, 1), (0, 9));
+    }
+
+    #[test]
+    fn abbreviation_splits_like_vim() {
+        // "e.g. x." -> "e.g." is its own sentence ("." at index 1 followed by "g", not whitespace)
+        assert_eq!(run("e.g. x.", 0, false, 1), (0, 4));
+    }
+
+    #[test]
+    fn multiple_terminators_treated_as_one_run() {
+        // "Really?! Ok."
+        assert_eq!(run("Really?! Ok.", 0, false, 1), (0, 8));
+    }
+
+    #[test]
+    fn paragraph_boundary_inner() {
+        // "Hi there.\n\nNext one." cursor at start -> sentence ends before terminator newline
+        assert_eq!(run("Hi there.\n\nNext one.", 0, false, 1), (0, 9));
+    }
+
+    #[test]
+    fn paragraph_boundary_does_not_leak_back() {
+        // cursor in second paragraph starts at 'N' (index 11)
+        assert_eq!(run("Hi there.\n\nNext one.", 11, false, 1), (11, 20));
+    }
+
+    #[test]
+    fn count_two_inner() {
+        // "A. B. C." count 2 from start -> "A. B." = [0,5)
+        assert_eq!(run("A. B. C.", 0, false, 2), (0, 5));
+    }
+
+    #[test]
+    fn count_two_around() {
+        // includes trailing space after "B." -> [0,6)
+        assert_eq!(run("A. B. C.", 0, true, 2), (0, 6));
+    }
+
+    #[test]
+    fn count_past_end_clamps() {
+        assert_eq!(run("A. B.", 0, false, 9), (0, 5));
+    }
+
+    #[test]
+    fn around_paragraph_end_does_not_eat_blank_line() {
+        assert_eq!(run("Hi there.\n\nNext one.", 0, true, 1), (0, 9));
+    }
+
+    #[test]
+    fn count_clamps_at_paragraph_boundary() {
+        assert_eq!(run("A. B.\n\nC. D.", 0, false, 3), (0, 5));
+    }
 }
