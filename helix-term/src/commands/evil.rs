@@ -1015,16 +1015,22 @@ fn forward_sentence_end(slice: RopeSlice, from: usize) -> usize {
     len
 }
 
-/// Char index of the first non-whitespace at/after `from`, advancing over spaces, tabs, and newlines. This does NOT stop at a blank-line paragraph boundary; callers that must not cross paragraphs should check is_blank_line on the result.
+/// Char index of the first non-whitespace at/after `from`, advancing over
+/// spaces, tabs, and newlines but stopping at a blank-line paragraph boundary
+/// (it does not consume the newline that begins a blank line).
 fn skip_inter_sentence_space(slice: RopeSlice, from: usize) -> usize {
     let len = slice.len_chars();
     let mut i = from;
     while i < len {
-        let c = slice.char(i);
-        if is_horizontal_space(c) || c == '\n' || c == '\r' {
-            i += 1;
-        } else {
-            break;
+        match slice.char(i) {
+            ' ' | '\t' => i += 1,
+            '\n' | '\r' => {
+                if i + 1 < len && is_blank_line(slice, i + 1) {
+                    break;
+                }
+                i += 1;
+            }
+            _ => break,
         }
     }
     i
@@ -1289,5 +1295,15 @@ mod sentence_tests {
     #[test]
     fn count_past_end_clamps() {
         assert_eq!(run("A. B.", 0, false, 9), (0, 5));
+    }
+
+    #[test]
+    fn around_paragraph_end_does_not_eat_blank_line() {
+        assert_eq!(run("Hi there.\n\nNext one.", 0, true, 1), (0, 9));
+    }
+
+    #[test]
+    fn count_clamps_at_paragraph_boundary() {
+        assert_eq!(run("A. B.\n\nC. D.", 0, false, 3), (0, 5));
     }
 }
