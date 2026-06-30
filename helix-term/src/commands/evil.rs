@@ -986,7 +986,7 @@ fn forward_sentence_end(slice: RopeSlice, from: usize) -> usize {
     len
 }
 
-/// Char index of the first non-whitespace at/after `from`, not crossing a blank line.
+/// Char index of the first non-whitespace at/after `from`, advancing over spaces, tabs, and newlines. This does NOT stop at a blank-line paragraph boundary; callers that must not cross paragraphs should check is_blank_line on the result.
 fn skip_inter_sentence_space(slice: RopeSlice, from: usize) -> usize {
     let len = slice.len_chars();
     let mut i = from;
@@ -1224,7 +1224,7 @@ mod sentence_tests {
 
     #[test]
     fn abbreviation_splits_like_vim() {
-        // "e.g. x." -> "e.g." is its own sentence (".'" not followed by ws at index 1)
+        // "e.g. x." -> "e.g." is its own sentence ("." at index 1 followed by "g", not whitespace)
         assert_eq!(run("e.g. x.", 0, false, 1), (0, 4));
     }
 
