@@ -81,18 +81,18 @@ multi-cursor selections behave like the other evil text objects.
 One pure helper plus one thin dispatcher, both in `evil.rs`:
 
 ```rust
-enum SentenceModifier { Inside, Around } // mapped from the evil Modifier
-
 /// Pure: compute the sentence range for a single cursor. No editor state.
+/// `around` = false for `is` (inner), true for `as` (around).
 fn sentence_textobject(
-    text: RopeSlice,
+    slice: RopeSlice,
     range: Range,
-    kind: SentenceModifier,
+    around: bool,
     count: usize,
 ) -> Range;
 
-/// Thin: mirror get_paragraph_selection — map the evil modifier, read the
-/// count, and transform each range in the current selection.
+/// Thin: mirror get_paragraph_selection — map the evil modifier
+/// (Inside -> around=false, Around -> around=true), read the count, and
+/// transform each range in the current selection.
 fn get_sentence_selection(cx: &mut Context) -> Option<Selection>;
 ```
 
